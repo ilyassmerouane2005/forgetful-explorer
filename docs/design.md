@@ -667,16 +667,3 @@ If results deviate sharply from the hypotheses, check these implementation issue
 | 13 | Time-out handled as termination | Time-out is truncation (`truncated=True`) |
 | 14 | `n_steps` unspecified | Default 2048, tunable on validation |
 | 15 | No sparse-reward plan | Section 4.4 |
-
----
-
-## Appendix: Revision Notes (v2 → v2.1)
-
-| # | Change | Reason |
-|---|--------|--------|
-| 16 | Goal is random per maze seed (start stays fixed at `(1, 1)`) | A fixed goal lets agents learn a memoryless "go down-right" bias that hides the memory effect |
-| 17 | Added `min_goal_path_length` (20 grid steps) and a farthest-cell fallback | Prevents trivial mazes where the goal is next to the start |
-| 18 | Goal is derived from the maze seed | All 27 models still see identical test mazes and goals |
-| 19 | Validation set raised from 50 to 100 mazes (seeds 10,000 to 10,099) | Less noisy best-checkpoint selection |
-| 20 | Config loader checks `n_val_mazes` against the validation range | Count and range must stay consistent |
-| 21 | Results also reported by shortest-path-length bucket; new tests for goal validity; new sanity-check row | Shows where memory pays off and catches goal bugs |
