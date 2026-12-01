@@ -645,25 +645,3 @@ If results deviate sharply from the hypotheses, check these implementation issue
 | `path_efficiency` > 1.0 | Bug in shortest-path calculation (`maze.py`) or step counting (`maze_env.py`); note the shortest path must be in **grid steps**, consistent with the 2-step logical stride |
 | Wall-follower fails some mazes | Bug in maze generation (not perfect/connected) or in the wall-follower |
 | `basic` is surprisingly strong at all views | Goal not random (`goal_mode` still `fixed`), or goal too close to the start (check `min_goal_path_length`) |
-
----
-
-## Appendix: Revision Notes (v1 → v2)
-
-| # | Issue in v1 | Fix in v2 |
-|---|-------------|-----------|
-| 1 | Seeds were `0,1,2` in Sections 7 and 9.1 but `1,2,3` / `s1,s2,s3` in the tree, Stage 1, Stage 8 and the verification table | Seeds are `0, 1, 2` everywhere |
-| 2 | Model names were `_seed0` in 7.2 but `_s1` in the tree and Stage 6 | One convention: `<agent>_v<view>_seed<seed>` for configs, models, logs |
-| 3 | Tree said "10 parts" but listed 9 | Corrected to 9 |
-| 4 | Frame-stack zero padding collided with `0 = empty cell` | Encoding changed: 0 reserved for padding, 1 empty, 2 wall, 3 goal, 4 agent |
-| 5 | Agent cell value carried no information | Documented as debugging-only |
-| 6 | Maze geometry unclear for 15 × 15 | Stated: 7 × 7 logical maze, 2-step stride, max optimal path ≤ 96 grid steps, fixed start (goal made random in v2.1, see below) |
-| 7 | Hypotheses H1–H4 differed between Section 1.5 and 9.4 | One list H1–H5 used in both sections |
-| 8 | Hypothesis H3 (revisits) could not be tested with the metrics | Added `revisit_rate` and `unique_cells_visited` |
-| 9 | Unclear whether evaluation used best or final checkpoint | Best-validation checkpoint is used; final saved separately |
-| 10 | One shared training CSV forced sequential runs | Per-run logs, safe for parallel runs |
-| 11 | 3 seeds is weak statistically | Limitations section, per-seed reporting, per-maze episode file, bootstrap CIs and pairwise tests |
-| 12 | No baselines, time estimate or pilot | Added Stage 4 (random and wall-follower), time estimate and pilot in Stage 6 |
-| 13 | Time-out handled as termination | Time-out is truncation (`truncated=True`) |
-| 14 | `n_steps` unspecified | Default 2048, tunable on validation |
-| 15 | No sparse-reward plan | Section 4.4 |
