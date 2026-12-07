@@ -8,9 +8,9 @@ What it does:
        and merges the experiment file on top (it overrides only agent/view/seed).
 2. Seeds Python `random`, NumPy, PyTorch, the training-maze sampler and the
        PPO policy weights with the run seed.
-3. Trains on mazes sampled uniformly from the TRAIN split.
+3. Trains on mazes sampled uniformly from the TRAIN split (4 parallel envs).
 4. Every `eval_freq` timesteps evaluates on the 100 VALIDATION mazes
-       (10000-10099, fixed order, deterministic policy, same wrapping as training:
+       (10000-10099, fixed order, policy mode per evaluation.deterministic, same wrapping as training:
        VecFrameStack for "stack", lstm_states/episode_starts for "lstm").
 5. Saves the best-validation checkpoint (highest success rate, ties broken
        by lower mean steps) to  <models_dir>/<run_id>.zip  and the last model to
@@ -37,19 +37,29 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import numpy as np 
-import torch as th  
-import yaml  
-from stable_baselines3.common.callbacks import BaseCallback  
-from stable_baselines3.common.monitor import Monitor  
-from stable_baselines3.common.utils import set_random_seed  
+import numpy as np
+import torch as th
+import yaml
+from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.utils import set_random_seed
+from stable_baselines3.common.vec_env import DummyVecEnv
 
-from src.agents import AGENT_NAMES, N_STACK, build_agent, is_recurrent, wrap_env  
-from src.env.maze import split_seeds  
-from src.env.maze_env import MazeEnv  
+from src.agents import (
+    AGENT_NAMES,
+    N_STACK,
+    ONE_HOT_OBS,
+    OneHotObs,
+    build_agent,
+    is_recurrent,
+    wrap_env,
+)
+from src.env.maze import split_seeds
+from src.env.maze_env import MazeEnv
 
 LOG_COLUMNS = ("timestep", "episode_reward", "policy_loss", "value_loss", "val_success_rate")
 ROLLING_WINDOW = 100  # episodes used for the rolling mean return
+N_ENVS = 16            # parallel training envs (total rollout = ppo.n_steps * N_ENVS)
 
 
 #  configuration
@@ -152,10 +162,11 @@ def validate_config(cfg: dict) -> None:
     if "batch_size" in ppo and not is_pos_int(ppo["batch_size"]):
         errors.append(f"ppo.batch_size must be a positive int, got {ppo['batch_size']!r}")
     if is_pos_int(ppo.get("n_steps")) and is_pos_int(ppo.get("batch_size")):
-        if ppo["batch_size"] > ppo["n_steps"]:
-            errors.append(f"ppo.batch_size ({ppo['batch_size']}) cannot exceed ppo.n_steps ({ppo['n_steps']})")
-        elif ppo["n_steps"] % ppo["batch_size"] != 0:
-            errors.append(f"ppo.n_steps ({ppo['n_steps']}) must be divisible by ppo.batch_size ({ppo['batch_size']})")
+        rollout_size = ppo["n_steps"] * N_ENVS
+        if ppo["batch_size"] > rollout_size:
+            errors.append(f"ppo.batch_size ({ppo['batch_size']}) cannot exceed rollout size ({rollout_size})")
+        elif rollout_size % ppo["batch_size"] != 0:
+            errors.append(f"rollout size ({rollout_size}) must be divisible by ppo.batch_size ({ppo['batch_size']})")
     if "device" in ppo and (not isinstance(ppo["device"], str) or not ppo["device"].strip()):
         errors.append(f"ppo.device must be a non-empty string, got {ppo['device']!r}")
 
@@ -344,7 +355,16 @@ class TrainCallback(BaseCallback):
         self._writer = None
 
     def _validate(self) -> None:
-        res = evaluate_on_val(self.model, self.cfg)
+        # Validation follows evaluation.deterministic from base.yaml (false = sample actions,
+        # the standard way to score a PPO policy; a memoryless argmax policy can loop forever).
+        # A fixed torch seed makes every validation reproducible, and the training RNG state
+        # is restored afterwards so validation never changes how training proceeds.
+        rng_state = th.get_rng_state()
+        th.manual_seed(12345)
+        try:
+            res = evaluate_on_val(self.model, self.cfg)
+        finally:
+            th.set_rng_state(rng_state)
         self._n_evals += 1
         self._write_row(val_success=res["success_rate"])
 
@@ -370,10 +390,14 @@ def train(cfg: dict) -> None:
     models_dir.mkdir(parents=True, exist_ok=True)
 
     seed = int(cfg["seed"])
-    set_random_seed(seed)  
+    set_random_seed(seed)
     th.set_num_threads(1)  # tiny networks; keeps parallel runs from competing
 
-    train_env = Monitor(MazeEnv(cfg, split="train", view_size=cfg["view"], seed=seed))
+    def _make_env(rank: int):
+        env = Monitor(MazeEnv(cfg, split="train", view_size=cfg["view"], seed=seed + rank))
+        return OneHotObs(env) if ONE_HOT_OBS else env
+
+    train_env = DummyVecEnv([lambda r=r: _make_env(r) for r in range(N_ENVS)])
     model = build_agent(
         cfg["agent"],
         train_env,

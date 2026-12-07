@@ -21,6 +21,8 @@ from __future__ import annotations
 from typing import Any, Mapping, Optional
 
 import gymnasium as gym
+import numpy as np
+from gymnasium import spaces
 from sb3_contrib import RecurrentPPO
 from stable_baselines3 import PPO
 from stable_baselines3.common.base_class import BaseAlgorithm
@@ -28,6 +30,33 @@ from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv, VecFrameStack
 
 AGENT_NAMES = ("basic", "stack", "lstm")
 N_STACK = 4
+
+# Feed the network one-hot cell types instead of raw codes (wall=2, goal=3, ... are
+# categories, not quantities). Set to False to reproduce the original raw-code setup.
+# Checkpoints trained with one setting cannot be loaded with the other.
+ONE_HOT_OBS = True
+
+
+class OneHotObs(gym.ObservationWrapper):
+    """(V, V) cell codes -> (4, V, V) float32 one-hot [empty, wall, goal, agent].
+
+    Padding (code 0) maps to all zeros, so VecFrameStack's zero padding at episode
+    start is distinguishable from any real frame. Channels come first so that
+    VecFrameStack stacks along the channel axis.
+    """
+
+    def __init__(self, env: gym.Env) -> None:
+        super().__init__(env)
+        u = env.unwrapped
+        self._codes = (u.obs_empty, u.obs_wall, u.obs_goal, u.obs_agent)
+        shape = env.observation_space.shape
+        self.observation_space = spaces.Box(
+            low=0.0, high=1.0, shape=(len(self._codes), *shape), dtype=np.float32
+        )
+
+    def observation(self, obs: np.ndarray) -> np.ndarray:
+        return np.stack([obs == c for c in self._codes]).astype(np.float32)
+
 
 # Fallbacks that mirror the design document (Section 6.5). Values in
 # configs/base.yaml override these.
@@ -50,12 +79,17 @@ def _hyperparameters(cfg: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     """Merge defaults with cfg. Accepts flat keys or a nested 'ppo' section."""
     hp = dict(DEFAULT_HP)
     if cfg:
-        nested = cfg.get("ppo", {}) or {}
-        for key in hp:
-            if key in cfg:
-                hp[key] = cfg[key]
-            if key in nested:
-                hp[key] = nested[key]
+        net = cfg.get("network", {}) or {}
+        sections = [
+            cfg,
+            cfg.get("ppo", {}) or {},
+            net,                      # net_arch
+            net.get("lstm", {}) or {},  # lstm_hidden_size, n_lstm_layers
+        ]
+        for section in sections:
+            for key in hp:
+                if key in section:
+                    hp[key] = section[key]
     return hp
 
 
@@ -71,7 +105,11 @@ def wrap_env(name: str, env: gym.Env | VecEnv) -> VecEnv:
     matching Section 6.3 of the design.
     """
     _check_name(name)
-    vec_env = env if isinstance(env, VecEnv) else DummyVecEnv([lambda: env])
+    if isinstance(env, VecEnv):
+        vec_env = env
+    else:
+        base_env = OneHotObs(env) if ONE_HOT_OBS else env
+        vec_env = DummyVecEnv([lambda: base_env])
     if name == "stack":
         vec_env = VecFrameStack(vec_env, n_stack=N_STACK)
     return vec_env
@@ -83,7 +121,7 @@ def build_agent(
     cfg: Optional[Mapping[str, Any]] = None,
     seed: Optional[int] = None,
     tensorboard_log: Optional[str] = None,
-    device: str = "auto",
+    device: Optional[str] = None,
     verbose: int = 0,
 ) -> BaseAlgorithm:
     """Build one of the three agents with shared hyperparameters.
@@ -103,6 +141,8 @@ def build_agent(
     """
     _check_name(name)
     hp = _hyperparameters(cfg)
+    if device is None:  # fall back to ppo.device from the config, else "auto"
+        device = ((cfg or {}).get("ppo", {}) or {}).get("device", "auto")
     vec_env = wrap_env(name, env)
 
     common = dict(
@@ -128,7 +168,7 @@ def build_agent(
             **common,
         )
 
-    # lstm: same MLP sizes, plus a single LSTM layer.
+    # lstm: same MLP sizes, plus a single shared LSTM layer.
     return RecurrentPPO(
         "MlpLstmPolicy",
         vec_env,

@@ -14,8 +14,9 @@ Both expose the same interface:
     agent.reset()                 # call at the start of every episode
     action = agent.act(obs)       # obs is the V x V local observation
 
-Observation encoding (design Section 3.3):
-    0 empty, 1 wall, 2 goal, 3 agent (always at the window center).
+Observation encoding (configs/base.yaml, as produced by maze_env.py):
+    0 padding, 1 empty, 2 wall, 3 goal, 4 agent (always at the window center).
+The codes are passed in from the config, never hardcoded in the logic.
 Actions (design Section 2.3):
     0 up, 1 down, 2 left, 3 right.
 """
@@ -27,7 +28,8 @@ from typing import Any, Optional
 import numpy as np
 
 UP, DOWN, LEFT, RIGHT = 0, 1, 2, 3
-WALL, GOAL = 1, 2
+# Defaults mirror base.yaml; build_baseline() overrides them from the config.
+DEFAULT_PADDING, DEFAULT_WALL, DEFAULT_GOAL = 0, 2, 3
 
 # Clockwise order, so "turn right" is heading + 1.
 _HEADINGS = (UP, RIGHT, DOWN, LEFT)
@@ -67,9 +69,18 @@ class WallFollower:
     straight, turn left, or turn back. Only the heading is remembered.
     """
 
-    def __init__(self, seed: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        seed: Optional[int] = None,
+        wall: int = DEFAULT_WALL,
+        goal: int = DEFAULT_GOAL,
+        padding: int = DEFAULT_PADDING,
+    ) -> None:
         self.rng = np.random.default_rng(seed)
         self.heading = UP
+        self.wall = int(wall)
+        self.goal = int(goal)
+        self.padding = int(padding)
 
     def reset(self) -> None:
         # Start heading is arbitrary; random avoids a fixed-direction bias.
@@ -85,7 +96,7 @@ class WallFollower:
 
         # An adjacent goal always wins.
         for direction in _HEADINGS:
-            if cell(direction) == GOAL:
+            if cell(direction) == self.goal:
                 self.heading = direction
                 return direction
 
@@ -93,7 +104,7 @@ class WallFollower:
         # right, straight, left, back
         for offset in (1, 0, -1, 2):
             direction = _HEADINGS[(idx + offset) % 4]
-            if cell(direction) != WALL:
+            if cell(direction) not in (self.wall, self.padding):
                 self.heading = direction
                 return direction
 
@@ -158,8 +169,20 @@ BASELINES = {
 }
 
 
-def build_baseline(name: str, seed: Optional[int] = None):
-    """Factory mirroring build_agent: build_baseline('random' | 'wall_follower')."""
+def build_baseline(name: str, seed: Optional[int] = None, cfg: Optional[dict] = None):
+    """Factory mirroring build_agent: build_baseline('random' | 'wall_follower', cfg=cfg).
+
+    cfg is the parsed base.yaml; the wall follower reads its observation codes
+    from cfg["observation"]["encoding"] so it always matches maze_env.py.
+    """
     if name not in BASELINES:
         raise ValueError(f"Unknown baseline '{name}'. Expected one of {tuple(BASELINES)}.")
+    if name == "wall_follower":
+        enc = ((cfg or {}).get("observation", {}) or {}).get("encoding", {}) or {}
+        return WallFollower(
+            seed=seed,
+            wall=enc.get("wall", DEFAULT_WALL),
+            goal=enc.get("goal", DEFAULT_GOAL),
+            padding=enc.get("padding", DEFAULT_PADDING),
+        )
     return BASELINES[name](seed=seed)

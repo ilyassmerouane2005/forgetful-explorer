@@ -5,11 +5,11 @@
 
 # ---------------------------------------------------------------- Maze
 maze:
-  grid_size: 15            # 15 x 15 grid (7 x 7 logical cells, 2-step stride)
-  logical_size: 7          # (grid_size - 1) / 2
+  grid_size: 11            # 11 x 11 grid (5 x 5 logical cells, 2-step stride)
+  logical_size: 5          # (grid_size - 1) / 2
   start: [1, 1]            # (row, col) fixed start, top-left logical cell
   goal_mode: random        # "random": goal differs per maze seed
-  min_goal_path_length: 20 # minimum BFS shortest path (in GRID steps) from start to goal;
+  min_goal_path_length: 6 # minimum BFS shortest path (in GRID steps) from start to goal;
                            # goal is drawn only among logical cells (odd coords) meeting this.
                            # Max possible optimal path is 96 grid steps. Tune in the pilot.
   goal_from_maze_seed: true  # goal is derived deterministically from the maze seed,
@@ -18,10 +18,10 @@ maze:
 
 # ---------------------------------------------------------------- Rewards
 rewards:
-  goal: 100.0              # once per episode, on reaching the goal
-  step: -0.01              # every action
-  wall: -0.1               # additional penalty when bumping into a wall
-  timeout: -10.0           # when truncated at max_steps without the goal
+  goal: 10.0              # once per episode, on reaching the goal
+  step: -0.001              # every action
+  wall: -0.01               # additional penalty when bumping into a wall
+  timeout: -1.0           # when truncated at max_steps without the goal
   revisit: 0.0             # no revisit penalty (memory must come from the agent)
 
 # ---------------------------------------------------------------- Observation
@@ -39,7 +39,7 @@ observation:
 splits:
   train:
     start: 0
-    end: 9999              # 10,000 mazes
+    end: 1999              # 10,000 mazes
   val:
     start: 10000
     end: 10099             # 100 mazes
@@ -59,9 +59,9 @@ training:
 # ---------------------------------------------------------------- PPO (shared by all agents)
 ppo:
   learning_rate: 0.0003
-  n_steps: 2048            # rollout length; tunable on validation mazes only
-  batch_size: 64
-  n_epochs: 10
+  n_steps: 128           # rollout length; tunable on validation mazes only
+  batch_size: 512
+  n_epochs: 4
   gamma: 0.99
   gae_lambda: 0.95
   clip_range: 0.2
@@ -79,7 +79,7 @@ network:
 
 # ---------------------------------------------------------------- Evaluation
 evaluation:
-  deterministic: true
+  deterministic: false
   episodes_per_maze: 1     # 100 test mazes -> 100 episodes per model
   use_checkpoint: best     # "best" (validation) or "final"; reported results use best
 
